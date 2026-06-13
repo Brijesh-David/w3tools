@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Universal Web Utilities Hub</title>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <style>
+        :root {
+            --bg-dark: #0f172a;
+            --glass-panel: rgba(30, 41, 59, 0.7);
+            --accent-glow: #2563eb;
+            --accent-purple: #8b5cf6;
+            --accent-green: #059669;
+            --border-muted: #475569;
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+        }
+
+        body {
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background: var(--bg-dark);
+            color: var(--text-main);
+            margin: 0;
+            padding: 2rem;
+            line-height: 1.5;
+        }
+
+        .hub-container { max-width: 1100px; margin: auto; }
+        header { text-align: center; margin-bottom: 3rem; }
+        header h1 { font-size: 2.5rem; margin-bottom: 0.5rem; }
+        header p { color: var(--text-muted); font-size: 1.1rem; }
+
+        /* 123apps Categorical Component Layout Grid */
+        .departments-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 2rem;
+        }
+
+        .dept-card {
+            background: var(--glass-panel);
+            border: 1px solid var(--border-muted);
+            border-radius: 12px;
+            padding: 1.5rem;
+            backdrop-filter: blur(8px);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+
+        .dept-card h2 {
+            margin-top: 0; font-size: 1.25rem; color: #60a5fa;
+            border-bottom: 2px solid var(--border-muted); padding-bottom: 0.5rem;
+        }
+
+        .tool-link {
+            padding: 0.75rem; margin: 0.5rem 0; background: rgba(15, 23, 42, 0.4);
+            border-radius: 6px; cursor: pointer; transition: all 0.2s ease;
+        }
+
+        .tool-link:hover { background: var(--accent-glow); transform: translateX(4px); }
+
+        /* Dynamic Single-Page Workspace Window */
+        .workspace-window {
+            display: none; background: var(--glass-panel); border: 2px solid var(--accent-glow);
+            border-radius: 16px; padding: 2.5rem; margin-top: 1rem; backdrop-filter: blur(12px);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3);
+        }
+        .workspace-window.active { display: block; }
+        
+        .form-group { margin-bottom: 1.25rem; }
+        label { display: block; margin-bottom: 0.5rem; color: #cbd5e1; font-size: 0.95rem; font-weight: 500; }
+        select, input, button {
+            width: 100%; padding: 0.75rem; border-radius: 6px; border: 1px solid var(--border-muted);
+            background: #334155; color: white; box-sizing: border-box; font-size: 1rem;
+            transition: all 0.2s;
+        }
+        select:focus, input:focus { outline: 2px solid var(--accent-glow); background: #1e293b; }
+        
+        h3 { color: #60a5fa; margin-top: 1.75rem; border-bottom: 1px solid var(--border-muted); padding-bottom: 0.35rem; font-size: 1.1rem; }
+        
+        button { background: var(--accent-glow); font-weight: bold; border: none; cursor: pointer; }
+        button:hover { background: #1d4ed8; transform: translateY(-1px); }
+        button.alt-btn { background: var(--accent-green); }
+        button.alt-btn:hover { background: #047857; }
+        button.action-btn { background: var(--accent-purple); font-size: 1.1rem; padding: 1rem; }
+        button.action-btn:hover { background: #7c3aed; }
+        
+        .back-btn { width: auto; background: #475569; padding: 0.5rem 1rem; margin-bottom: 1.5rem; border: none; }
+        .back-btn:hover { background: #334155; }
+    </style>
+</head>
+<body>
+
+<div class="hub-container">
+    <header id="mainHeader">
+        <h1>🛠️ Universal Utilities Hub</h1>
+        <p>Instant client-side web tools organized by operational departments.</p>
+    </header>
+
+    <section class="departments-grid" id="dashboardMenu">
+        <div class="dept-card">
+            <h2>Time Tools 🕰️</h2>
+            <div class="tool-link" onclick="alert('Age Calculator workspace template connected.')">Age Calculator</div>
+            <div class="tool-link" onclick="alert('Timer workspace template connected.')">Timer & Stopwatch</div>
+            <div class="tool-link" onclick="alert('Countdown workspace template connected.')">Event Countdown</div>
+        </div>
+
+        <div class="dept-card">
+            <h2>Converters 🔁</h2>
+            <div class="tool-link" onclick="alert('Length Conversion framework active.')">Unit -> Lengths</div>
+            <div class="tool-link" onclick="alert('Weight Conversion framework active.')">Unit -> Weights</div>
+            <div class="tool-link" onclick="alert('Temperature Conversion framework active.')">Unit -> Temperatures</div>
+        </div>
+
+        <div class="dept-card">
+            <h2>File Utilities 📄</h2>
+            <div class="tool-link" onclick="mountTool('vcardApp')">Worksheet to Contact Card (VCF)</div>
+            <div class="tool-link" onclick="alert('Data Converter module template connected.')">Converter -> Data</div>
+        </div>
+    </section>
+
+    <main class="workspace-window" id="appWorkspace">
+        <button class="back-btn" onclick="returnToMenu()">← Back to Main Menu</button>
+        
+        <div id="vcardApp" style="display:none;">
+            <h2>📋 Advanced Worksheet to Contact Card (.VCF) Engine</h2>
+            <p style="color: var(--text-muted); margin-bottom:1.5rem;">Safely map spreadsheet rows into custom individual cards, a single merged roster, or a unified multi-number contact completely offline.</p>
+            
+            <div class="form-group">
+                <label>Upload Spreadsheet Data Matrix (.xlsx, .xls, .csv, .ods):</label>
+                <input type="file" id="fileImporter" accept=".xlsx, .xls, .csv, .ods" />
+            </div>
+
+            <div id="mappingWorkspace" style="display:none;">
+                
+                <h3>✨ Smart Contact Label Builder</h3>
+                <div style="display: grid; grid-template-columns: 1fr 100px 1fr; gap: 1rem; margin-bottom: 1.25rem; align-items: end;">
+                    <div class="form-group" style="margin-bottom:0;">
+                        <label>Dynamic Prefix Column (e.g. Roll No):</label>
+                        <select id="selectPrefixCol"></select>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0;">
+                        <label>Separator:</label>
+                        <input type="text" id="customSeparator" value="-" style="text-align: center;" />
+                    </div>
+                    <div class="form-group" style="margin-bottom:0;">
+                        <label>Full Name Target Column:</label>
+                        <select id="selectName"></select>
+                    </div>
+                </div>
+
+                <h3>📱 Phone & Data Column Mapping</h3>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1.25rem;">
+                    <div class="form-group">
+                        <label>Primary Phone Column:</label>
+                        <select id="selectPhone"></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Secondary Phone Column (Optional):</label>
+                        <select id="selectSecondaryPhone"></select>
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1.25rem;">
+                    <div class="form-group">
+                        <label>Email Column (Optional):</label>
+                        <select id="selectEmail"></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Organization/School Column (Optional):</label>
+                        <select id="selectOrg"></select>
+                    </div>
+                </div>
+
+                <div class="form-group" style="margin-top: 1.5rem;">
+                    <label>Unified Group Contact Name (Only used for Compressed Single Contact Mode):</label>
+                    <input type="text" id="unifiedName" value="11 12 Sci 2020-2022" />
+                </div>
+
+                <div style="display: flex; flex-direction: column; gap: 0.75rem; margin-top: 1.5rem;">
+                    <button class="action-btn" onclick="compilevCards('unified')">💼 Download as Single Compressed Contact (Highly Managed)</button>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+                        <button onclick="compilevCards('merged')">Download Merged Bulk VCF</button>
+                        <button class="alt-btn" onclick="compilevCards('separated')">Download Separated .VCF Files</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+</div>
+
+<script>
+    let activeSheetDataset = [];
+
+    function mountTool(toolId) {
+        document.getElementById('dashboardMenu').style.display = 'none';
+        document.getElementById('mainHeader').style.display = 'none';
+        document.getElementById('appWorkspace').classList.add('active');
+        document.getElementById(toolId).style.display = 'block';
+    }
+
+    function returnToMenu() {
+        document.getElementById('appWorkspace').classList.remove('active');
+        document.getElementById('dashboardMenu').style.display = 'grid';
+        document.getElementById('mainHeader').style.display = 'block';
+        document.getElementById('fileImporter').value = "";
+        document.getElementById('mappingWorkspace').style.display = 'none';
+        activeSheetDataset = [];
+    }
+
+    // Capture file interactions natively and process ALL present dataset properties
+    document.getElementById('fileImporter').addEventListener('change', (event) => {
+        const structuralFile = event.target.files[0];
+        if (!structuralFile) return;
+
+        const readerInstance = new FileReader();
+        readerInstance.onload = function(e) {
+            const dataBytes = new Uint8Array(e.target.result);
+            const capturedWorkbook = XLSX.read(dataBytes, { type: 'array' });
+            const operationalSheetName = capturedWorkbook.SheetNames[0];
+            const datasetWorksheet = capturedWorkbook.Sheets[operationalSheetName];
+            
+            activeSheetDataset = XLSX.utils.sheet_to_json(datasetWorksheet);
+            
+            if (activeSheetDataset.length === 0) {
+                alert("This worksheet sheet does not contain any readable row configurations.");
+                return;
+            }
+
+            // Read absolute structural properties across the file schema arrays
+            const dynamicHeaders = Object.keys(activeSheetDataset[0]);
+            buildMappingDropdowns(dynamicHeaders);
+            document.getElementById('mappingWorkspace').style.display = 'block';
+        };
+        readerInstance.readAsArrayBuffer(structuralFile);
+    });
+
+    // Dynamically injects all extracted column keys straight into drop down elements
+    function buildMappingDropdowns(detectedHeaders) {
+        const selectorElements = ['selectPrefixCol', 'selectName', 'selectPhone', 'selectSecondaryPhone', 'selectEmail', 'selectOrg'];
+        
+        selectorElements.forEach(elementId => {
+            const currentDropdown = document.getElementById(elementId);
+            
+            if (elementId === 'selectPrefixCol' || elementId === 'selectSecondaryPhone' || elementId === 'selectEmail' || elementId === 'selectOrg') {
+                currentDropdown.innerHTML = '<option value="">-- None / Skip --</option>';
+            } else {
+                currentDropdown.innerHTML = '';
+            }
+            
+            detectedHeaders.forEach(headerString => {
+                const itemOption = document.createElement('option');
+                itemOption.value = headerString;
+                itemOption.textContent = headerString;
+                currentDropdown.appendChild(itemOption);
+            });
+        });
+    }
+
+    function buildStandardvCard(name, primaryPhone, secondaryPhone, email, company) {
+        let block = "BEGIN:VCARD\nVERSION:2.1\n";
+        block += `FN:${name}\n`;
+        block += `N:;${name};;;\n`;
+        if (primaryPhone) block += `TEL;CELL;PREF:${primaryPhone}\n`;
+        if (secondaryPhone) block += `TEL;CELL:${secondaryPhone}\n`;
+        if (email) block += `EMAIL;INTERNET:${email}\n`;
+        if (company) block += `ORG:${company}\n`;
+        block += "END:VCARD\n";
+        return block;
+    }
+
+    function compilevCards(mode) {
+        const targetPrefixKey = document.getElementById('selectPrefixCol').value;
+        const targetNameKey = document.getElementById('selectName').value;
+        const targetPhoneKey = document.getElementById('selectPhone').value;
+        const targetSecondaryPhoneKey = document.getElementById('selectSecondaryPhone').value;
+        const targetEmailKey = document.getElementById('selectEmail').value;
+        const targetOrgKey = document.getElementById('selectOrg').value;
+        
+        const separator = document.getElementById('customSeparator').value;
+
+        if (!targetNameKey || !targetPhoneKey) {
+            alert("Please make sure you map the Full Name and Primary Phone target tracks.");
+            return;
+        }
+
+        // MODE: COMPRESSED UNIFIED CONTACT (Saves entire roster into 1 single contact profile)
+        if (mode === 'unified') {
+            const masterContactName = document.getElementById('unifiedName').value.trim() || "Batch Contact Group";
+            let unifiedVcfBlock = "BEGIN:VCARD\nVERSION:2.1\n";
+            unifiedVcfBlock += `FN:${masterContactName}\n`;
+            unifiedVcfBlock += `N:;${masterContactName};;;\n`;
+
+            activeSheetDataset.forEach((dataRow, index) => {
+                const rawName = dataRow[targetNameKey] ? dataRow[targetNameKey].toString().trim() : `Member_${index + 1}`;
+                const primaryPhone = dataRow[targetPhoneKey] ? dataRow[targetPhoneKey].toString().trim().replace(/\s+/g, '') : '';
+                const secondaryPhone = (targetSecondaryPhoneKey && dataRow[targetSecondaryPhoneKey]) ? dataRow[targetSecondaryPhoneKey].toString().trim().replace(/\s+/g, '') : '';
+                const rawPrefix = (targetPrefixKey && dataRow[targetPrefixKey]) ? dataRow[targetPrefixKey].toString().trim() : '';
+
+                // Apply dynamic prefix formatting rules
+                let studentLabel = rawPrefix ? `${rawPrefix}${separator}${rawName}` : rawName;
+                studentLabel = studentLabel.replace(/[\s]/g, ' '); 
+
+                if (primaryPhone) {
+                    unifiedVcfBlock += `TEL;X-${studentLabel}:${primaryPhone}\n`;
+                }
+                if (secondaryPhone) {
+                    unifiedVcfBlock += `TEL;X-${studentLabel}:${secondaryPhone}\n`;
+                }
+            });
+
+            unifiedVcfBlock += "END:VCARD\n";
+            triggerBlobDownload(unifiedVcfBlock, `${masterContactName.replace(/[^a-zA-Z0-9 ]/g, "_")}.vcf`);
+            return;
+        }
+
+        // MODES: STANDALONE BULK FILES OR SINGLE CONCATENATED MULTI-ENTRY PACKAGE
+        let combinedVcfBufferStr = "";
+
+        activeSheetDataset.forEach((dataRow, dataIndex) => {
+            const rawName = dataRow[targetNameKey] ? dataRow[targetNameKey].toString().trim() : `Contact_${dataIndex + 1}`;
+            const primaryPhone = dataRow[targetPhoneKey] ? dataRow[targetPhoneKey].toString().trim() : '';
+            const secondaryPhone = (targetSecondaryPhoneKey && dataRow[targetSecondaryPhoneKey]) ? dataRow[targetSecondaryPhoneKey].toString().trim() : '';
+            const rawEmail = targetEmailKey && dataRow[targetEmailKey] ? dataRow[targetEmailKey].toString().trim() : '';
+            const rawOrg = targetOrgKey && dataRow[targetOrgKey] ? dataRow[targetOrgKey].toString().trim() : '';
+            const rawPrefix = (targetPrefixKey && dataRow[targetPrefixKey]) ? dataRow[targetPrefixKey].toString().trim() : '';
+
+            const finalFormattedName = rawPrefix ? `${rawPrefix}${separator}${rawName}` : rawName;
+
+            if (primaryPhone || secondaryPhone || rawEmail) {
+                const entityvCardText = buildStandardvCard(finalFormattedName, primaryPhone, secondaryPhone, rawEmail, rawOrg);
+                
+                if (mode === 'merged') {
+                    combinedVcfBufferStr += entityvCardText;
+                } else if (mode === 'separated') {
+                    const dynamicSanitizedName = `${finalFormattedName.replace(/[^a-zA-Z0-9 ]/g, "_")}.vcf`;
+                    triggerBlobDownload(entityvCardText, dynamicSanitizedName);
+                }
+            }
+        });
+
+        if (mode === 'merged') {
+            if (!combinedVcfBufferStr) {
+                alert("No viable row records matching structural requirements found.");
+                return;
+            }
+            triggerBlobDownload(combinedVcfBufferStr, "exported_roster_package.vcf");
+        }
+    }
+
+    function triggerBlobDownload(textBlobContent, outputFileName) {
+        const documentBlob = new Blob([textBlobContent], { type: "text/vcard;charset=utf-8" });
+        const temporaryAnchor = document.createElement("a");
+        temporaryAnchor.href = URL.createObjectURL(documentBlob);
+        temporaryAnchor.download = outputFileName;
+        document.body.appendChild(temporaryAnchor);
+        temporaryAnchor.click();
+        document.body.removeChild(temporaryAnchor);
+    }
+</script>
+</body>
+</html>
