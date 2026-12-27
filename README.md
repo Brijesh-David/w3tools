@@ -19,7 +19,7 @@ Everything runs directly inside your browser, meaning your data never leaves you
 
 ### 📄 File & Data Utilities
 * [x] **Worksheet to Contact Card (VCF):** Advanced Excel/CSV bulk parsing engine.
-* [x] **Gujarati OCR:** Turns images, scans and PDFs into editable text (Gujarati, Hindi, English) using [Tesseract.js](https://github.com/naptha/tesseract.js). Files stay in the browser; the first use needs internet to download the engine and language data.
+* [x] **Gujarati OCR:** Turns images, scans and PDFs into editable text (Gujarati, Hindi, English), with PDF page selection, reusable or per-page reading boxes and your own list of corrections, using [Tesseract.js](https://github.com/naptha/tesseract.js). Files stay in the browser; the first use needs internet to download the engine and language data.
 * [ ] **Data Converters:** Hex, Binary, and Byte unit conversions *(Coming Soon)*.
 
 ### 🕰️ Time Tools *(In Development)*
