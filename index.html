@@ -95,7 +95,15 @@
         #ocrPreviewBox { display: none; margin-bottom: 1.25rem; text-align: center; }
         #ocrStage { position: relative; display: inline-block; max-width: 100%; line-height: 0; cursor: crosshair; touch-action: none; user-select: none; }
         #ocrPreview { max-width: 100%; max-height: 70vh; border: 1px solid var(--border-muted); box-sizing: border-box; }
-        #ocrCropBox { display: none; position: absolute; box-sizing: border-box; border: 2px solid var(--accent-glow); background: rgba(37, 99, 235, 0.15); pointer-events: none; }
+        .ocr-box { position: absolute; box-sizing: border-box; border: 2px solid var(--accent-glow); background: rgba(37, 99, 235, 0.15); cursor: move; line-height: 1; }
+        .ocr-box.own { border-color: var(--accent-green); background: rgba(5, 150, 105, 0.15); }
+        .ocr-box.reused { border-style: dashed; pointer-events: none; }
+        .ocr-box-number { position: absolute; left: 0; top: 0; padding: 0.2rem 0.45rem; background: var(--accent-glow); color: white; font-size: 0.8rem; font-weight: bold; }
+        .ocr-box.own .ocr-box-number { background: var(--accent-green); }
+        .ocr-box-remove { position: absolute; right: 0; top: 0; width: 26px; height: 26px; padding: 0; border-radius: 0; background: #dc2626; line-height: 1; }
+        .ocr-box-remove:hover { background: #b91c1c; transform: none; }
+        .ocr-box-grip { position: absolute; right: -2px; bottom: -2px; width: 18px; height: 18px; background: var(--accent-glow); cursor: nwse-resize; }
+        .ocr-box.own .ocr-box-grip { background: var(--accent-green); }
         .ocr-toolbar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; justify-content: center; margin-top: 0.75rem; }
         .ocr-toolbar button { width: auto; padding: 0.5rem 1rem; }
         .ocr-check { display: flex; gap: 0.5rem; align-items: center; margin: 0.75rem 0; }
@@ -221,20 +229,28 @@
                 <input type="file" id="ocrFiles" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,application/pdf,.pdf" multiple />
             </div>
             <div id="ocrPreviewBox">
-                <p style="color: var(--text-muted); margin-top:0;">To read only part of the page, drag a box around it. The same box is used for every page.</p>
+                <div class="form-group" style="text-align:left;">
+                    <label for="ocrBoxMode">Boxes to read (draw as many as you need; no box means the whole page):</label>
+                    <select id="ocrBoxMode">
+                        <option value="shared">Reusable boxes – same on every page</option>
+                        <option value="page">Per-page boxes – different on each page</option>
+                    </select>
+                </div>
+                <p id="ocrBoxHint" role="status" style="color: var(--text-muted); margin-top:0;"></p>
                 <div id="ocrStage">
                     <canvas id="ocrPreview" role="img" aria-label="Preview of the selected page"></canvas>
-                    <div id="ocrCropBox"></div>
+                    <div id="ocrBoxes"></div>
                 </div>
                 <div class="ocr-toolbar">
-                    <button id="ocrPrev" onclick="showOcrPreview(ocrPreviewPage - 1)">← Previous</button>
+                    <button id="ocrPrev" onclick="moveOcrPreview(-1)">← Previous</button>
                     <span id="ocrPageLabel"></span>
-                    <button id="ocrNext" onclick="showOcrPreview(ocrPreviewPage + 1)">Next →</button>
-                    <button id="ocrClearCrop" onclick="setOcrCrop(null)" disabled>Read whole page</button>
+                    <button id="ocrNext" onclick="moveOcrPreview(1)">Next →</button>
+                    <button id="ocrCopyBoxes" onclick="copySharedBoxes()">Copy reusable boxes here</button>
+                    <button id="ocrClearBoxes" onclick="clearOcrBoxes()">Clear boxes</button>
                 </div>
             </div>
             <div class="form-group" id="ocrPagesBox" style="display:none;">
-                <label for="ocrPages">PDF pages to read, for example 1-10, 15 (up to 50 at a time):</label>
+                <label for="ocrPages">PDF pages to read, for example 1-10, 15 (empty = all, up to 50 at a time):</label>
                 <input type="text" id="ocrPages" autocomplete="off" />
             </div>
 
@@ -484,8 +500,10 @@
     const scriptLoads = {};
     let ocrFiles = [];
     let ocrJob = null; // the running job; replaced or cleared to cancel it
-    let ocrCrop = null; // area to read as fractions of the page, or null for the whole page
-    let ocrPreviewPage = 1;
+    // Boxes to read: { x, y, width, height } as fractions of the page, in reading order
+    let ocrSharedBoxes = [];
+    let ocrPageBoxes = {}; // "file index:page number" -> boxes that replace the shared ones there
+    let ocrPreview = { file: 0, page: 1, total: 1 };
     let ocrPreviewTicket = 0; // only the newest preview request may draw
     const pdfTasks = new Map(); // file -> PDF.js loading task
 
@@ -542,10 +560,12 @@
         ocrEl('ocrPages').value = '';
         ocrEl('ocrPagesBox').style.display = ocrFiles.some(isPdf) ? 'block' : 'none';
         ocrEl('ocrPreviewBox').style.display = 'none';
-        setOcrCrop(null);
+        ocrSharedBoxes = [];
+        ocrPageBoxes = {};
+        ocrEl('ocrBoxMode').value = 'shared';
         ocrPreviewTicket++;
         if (tooBig) showOcrMessage(`⚠️ "${tooBig.name}" is larger than ${MAX_PDF_MB} MB. Split it into smaller PDFs first.`);
-        if (ocrFiles.length) showOcrPreview(1);
+        if (ocrFiles.length) showOcrPreview(0, 1);
     }
 
     function resetOcr() {
@@ -575,81 +595,145 @@
         }
     }
 
-    // Shows a page of the first PDF, or the first image when no PDF was chosen
-    async function showOcrPreview(pageNumber) {
+    // Shows one page of one file; page 'last' means the last page of that file
+    async function showOcrPreview(fileIndex, wantedPage) {
         const ticket = ++ocrPreviewTicket;
-        const file = ocrFiles.find(isPdf) || ocrFiles[0];
+        const file = ocrFiles[fileIndex];
         try {
-            let page, total = 1;
+            let picture, total = 1, page = 1;
             if (isPdf(file)) {
                 const pdf = await openPdf(file);
                 if (ticket !== ocrPreviewTicket) return;
                 total = pdf.numPages;
-                if (!ocrEl('ocrPages').value) ocrEl('ocrPages').value = total === 1 ? '1' : `1-${Math.min(total, MAX_PDF_PAGES)}`;
-                page = await pdfPageToCanvas(pdf, pageNumber, 1400);
+                page = wantedPage === 'last' ? total : wantedPage;
+                if (total > MAX_PDF_PAGES && !ocrEl('ocrPages').value) ocrEl('ocrPages').value = `1-${MAX_PDF_PAGES}`;
+                picture = await pdfPageToCanvas(pdf, page, 1400);
             } else {
-                page = await imageToCanvas(file);
+                picture = await imageToCanvas(file);
             }
             if (ticket !== ocrPreviewTicket) return;
-            const preview = ocrEl('ocrPreview');
-            preview.width = page.width;
-            preview.height = page.height;
-            preview.getContext('2d').drawImage(page, 0, 0);
-            ocrPreviewPage = pageNumber;
-            ocrEl('ocrPageLabel').textContent = `Page ${pageNumber} of ${total}`;
-            ocrEl('ocrPrev').disabled = pageNumber <= 1;
-            ocrEl('ocrNext').disabled = pageNumber >= total;
-            ['ocrPrev', 'ocrNext', 'ocrPageLabel'].forEach(id => { ocrEl(id).style.display = total > 1 ? '' : 'none'; });
+            const canvas = ocrEl('ocrPreview');
+            canvas.width = picture.width;
+            canvas.height = picture.height;
+            canvas.getContext('2d').drawImage(picture, 0, 0);
+            ocrPreview = { file: fileIndex, page, total };
+            const many = total > 1 || ocrFiles.length > 1;
+            ocrEl('ocrPageLabel').textContent = `${ocrFiles.length > 1 ? `${file.name} – ` : ''}Page ${page} of ${total}`;
+            ocrEl('ocrPrev').disabled = fileIndex === 0 && page === 1;
+            ocrEl('ocrNext').disabled = fileIndex === ocrFiles.length - 1 && page === total;
+            ['ocrPrev', 'ocrNext', 'ocrPageLabel'].forEach(id => { ocrEl(id).style.display = many ? '' : 'none'; });
             ocrEl('ocrPreviewBox').style.display = 'block';
+            renderOcrBoxes();
         } catch (error) {
             if (ticket === ocrPreviewTicket && !ocrJob) showOcrMessage(`⚠️ ${error.message}`);
         }
     }
 
-    function setOcrCrop(crop) {
-        ocrCrop = crop;
-        const box = ocrEl('ocrCropBox');
-        box.style.display = crop ? 'block' : 'none';
-        ocrEl('ocrClearCrop').disabled = !crop;
-        if (!crop) return;
-        box.style.left = `${crop.x * 100}%`;
-        box.style.top = `${crop.y * 100}%`;
-        box.style.width = `${crop.width * 100}%`;
-        box.style.height = `${crop.height * 100}%`;
+    function moveOcrPreview(step) {
+        const { file, page, total } = ocrPreview;
+        if (page + step >= 1 && page + step <= total) showOcrPreview(file, page + step);
+        else if (ocrFiles[file + step]) showOcrPreview(file + step, step > 0 ? 1 : 'last');
     }
 
-    // Drag on the preview to choose the area; a plain click goes back to the whole page
-    let ocrDragStart = null;
+    const perPageMode = () => ocrEl('ocrBoxMode').value === 'page';
+    const previewKey = () => `${ocrPreview.file}:${ocrPreview.page}`;
+
+    // The boxes being edited: this page's own boxes, or the shared ones
+    const editableBoxes = () => perPageMode() ? ocrPageBoxes[previewKey()] || [] : ocrSharedBoxes;
+
+    function setEditableBoxes(boxes) {
+        if (!perPageMode()) ocrSharedBoxes = boxes;
+        else if (boxes.length) ocrPageBoxes[previewKey()] = boxes;
+        else delete ocrPageBoxes[previewKey()];
+        renderOcrBoxes();
+    }
+
+    function clearOcrBoxes() { setEditableBoxes([]); }
+    function copySharedBoxes() { setEditableBoxes([...editableBoxes(), ...ocrSharedBoxes]); }
+
+    function renderOcrBoxes() {
+        const own = editableBoxes();
+        const reused = perPageMode() && own.length === 0;
+        ocrEl('ocrBoxes').replaceChildren(...(reused ? ocrSharedBoxes : own).map((box, index) => {
+            const element = document.createElement('div');
+            element.className = `ocr-box${perPageMode() && !reused ? ' own' : ''}${reused ? ' reused' : ''}`;
+            element.dataset.index = index;
+            for (const [side, value] of [['left', box.x], ['top', box.y], ['width', box.width], ['height', box.height]]) {
+                element.style[side] = `${value * 100}%`;
+            }
+            const number = document.createElement('span');
+            number.className = 'ocr-box-number';
+            number.textContent = index + 1;
+            element.append(number);
+            if (!reused) {
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'ocr-box-remove';
+                remove.textContent = '×';
+                remove.setAttribute('aria-label', `Remove box ${index + 1}`);
+                remove.onclick = () => setEditableBoxes(editableBoxes().filter(other => other !== box));
+                const grip = document.createElement('span');
+                grip.className = 'ocr-box-grip';
+                element.append(remove, grip);
+            }
+            return element;
+        }));
+
+        ocrEl('ocrClearBoxes').disabled = own.length === 0;
+        ocrEl('ocrCopyBoxes').style.display = perPageMode() ? '' : 'none';
+        ocrEl('ocrCopyBoxes').disabled = ocrSharedBoxes.length === 0;
+        ocrEl('ocrBoxHint').textContent = !perPageMode()
+            ? 'Drag on the page to draw a box. Text is read in the order of the box numbers.'
+            : !reused ? 'This page uses its own boxes.'
+            : ocrSharedBoxes.length ? 'This page still uses the reusable boxes (dashed). Draw here to replace them on this page only.'
+            : 'No boxes here yet, so the whole page is read. Draw to choose areas on this page.';
+    }
+    ocrEl('ocrBoxMode').addEventListener('change', renderOcrBoxes);
+
+    // Drag empty space to draw a box, a box to move it, or its corner to resize it
+    const MIN_BOX = 0.01;
+    let ocrDrag = null;
+    const within = (value, low, high) => Math.min(high, Math.max(low, value));
     function ocrPointerPosition(event) {
         const area = ocrEl('ocrStage').getBoundingClientRect();
-        const limit = value => Math.min(1, Math.max(0, value));
-        return { x: limit((event.clientX - area.left) / area.width), y: limit((event.clientY - area.top) / area.height) };
+        return { x: within((event.clientX - area.left) / area.width, 0, 1), y: within((event.clientY - area.top) / area.height, 0, 1) };
     }
     ocrEl('ocrStage').addEventListener('pointerdown', event => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || !event.isPrimary || event.target.closest('.ocr-box-remove')) return;
         event.preventDefault();
         ocrEl('ocrStage').setPointerCapture(event.pointerId);
-        ocrDragStart = ocrPointerPosition(event);
+        const target = event.target.closest('.ocr-box');
+        const boxes = editableBoxes();
+        const index = target ? Number(target.dataset.index) : boxes.length;
+        const action = !target ? 'draw' : event.target.closest('.ocr-box-grip') ? 'resize' : 'move';
+        ocrDrag = { action, boxes, index, start: ocrPointerPosition(event), original: boxes[index] };
     });
     ocrEl('ocrStage').addEventListener('pointermove', event => {
-        if (!ocrDragStart) return;
+        if (!ocrDrag) return;
+        const { action, boxes, index, start, original } = ocrDrag;
         const end = ocrPointerPosition(event);
-        const width = Math.abs(end.x - ocrDragStart.x), height = Math.abs(end.y - ocrDragStart.y);
-        setOcrCrop(width < 0.01 || height < 0.01 ? null
-            : { x: Math.min(end.x, ocrDragStart.x), y: Math.min(end.y, ocrDragStart.y), width, height });
+        const dx = end.x - start.x, dy = end.y - start.y;
+        let box;
+        if (action === 'move') {
+            box = { ...original, x: within(original.x + dx, 0, 1 - original.width), y: within(original.y + dy, 0, 1 - original.height) };
+        } else if (action === 'resize') {
+            box = { ...original, width: within(original.width + dx, MIN_BOX, 1 - original.x), height: within(original.height + dy, MIN_BOX, 1 - original.y) };
+        } else {
+            box = { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y), width: Math.abs(dx), height: Math.abs(dy) };
+        }
+        const changed = [...boxes];
+        if (box.width >= MIN_BOX && box.height >= MIN_BOX) changed[index] = box;
+        setEditableBoxes(changed);
     });
-    ocrEl('ocrStage').addEventListener('pointerup', event => {
-        const end = ocrPointerPosition(event);
-        if (ocrDragStart && Math.hypot(end.x - ocrDragStart.x, end.y - ocrDragStart.y) < 0.01) setOcrCrop(null);
-        ocrDragStart = null;
-    });
-    ocrEl('ocrStage').addEventListener('pointercancel', () => { ocrDragStart = null; });
+    ['pointerup', 'pointercancel'].forEach(type => ocrEl('ocrStage').addEventListener(type, () => { ocrDrag = null; }));
 
-    function cropCanvas(source, crop) {
-        if (!crop) return source;
-        const { canvas, context } = newWhiteCanvas(Math.max(1, source.width * crop.width), Math.max(1, source.height * crop.height));
-        context.drawImage(source, -Math.round(source.width * crop.x), -Math.round(source.height * crop.y));
-        source.width = source.height = 0;
+    // Cuts one box out of the page, with a white margin because Tesseract misses text at the very edge
+    function cropCanvas(source, box) {
+        const margin = 20;
+        const x = Math.round(source.width * box.x), y = Math.round(source.height * box.y);
+        const width = Math.max(1, Math.round(source.width * box.width)), height = Math.max(1, Math.round(source.height * box.height));
+        const { canvas, context } = newWhiteCanvas(width + 2 * margin, height + 2 * margin);
+        context.drawImage(source, x, y, width, height, margin, margin, width, height);
         return canvas;
     }
 
@@ -792,7 +876,7 @@
 
     // Yields one canvas at a time so that long PDFs do not fill the memory
     async function* ocrPages(files, pageList) {
-        for (const file of files) {
+        for (const [fileIndex, file] of files.entries()) {
             if (!isPdf(file)) {
                 let canvas;
                 try {
@@ -800,13 +884,13 @@
                 } catch (error) {
                     throw new Error(`"${file.name}" could not be opened as an image.`);
                 }
-                yield { label: file.name, canvas };
+                yield { label: file.name, key: `${fileIndex}:1`, canvas };
                 continue;
             }
             const pdf = await openPdf(file);
             const numbers = parsePageList(pageList || `1-${pdf.numPages}`, pdf.numPages);
             for (const [index, number] of numbers.entries()) {
-                yield { label: `${file.name} – page ${number} (${index + 1} of ${numbers.length})`, canvas: await pdfPageToCanvas(pdf, number) };
+                yield { label: `${file.name} – page ${number} (${index + 1} of ${numbers.length})`, key: `${fileIndex}:${number}`, canvas: await pdfPageToCanvas(pdf, number) };
             }
         }
     }
@@ -902,7 +986,9 @@
         stopOcrJob();
         const job = ocrJob = { worker: null };
         const files = ocrFiles;
-        const crop = ocrCrop;
+        const sharedBoxes = ocrSharedBoxes;
+        const pageBoxes = perPageMode() ? { ...ocrPageBoxes } : {};
+        const layout = ocrEl('ocrLayout').value;
         const pageList = ocrEl('ocrPages').value.trim();
         const cancelled = () => ocrJob !== job;
         const showStatus = (message, progress) => {
@@ -920,6 +1006,7 @@
 
         let pageLabel = '';
         let pageCount = 0;
+        let readCount = 0;
         let confidenceTotal = 0;
         let fixCount = 0;
         try {
@@ -930,26 +1017,43 @@
             });
             if (cancelled()) { worker.terminate(); return; }
             job.worker = worker;
-            await worker.setParameters({ tessedit_pageseg_mode: ocrEl('ocrLayout').value });
+            await worker.setParameters({ tessedit_pageseg_mode: layout });
 
-            for await (const { label, canvas: page } of ocrPages(files, pageList)) {
+            // Automatic layout can overlook a small box with only a line or two, so read that again as one block
+            const readText = async canvas => {
+                let { data } = await worker.recognize(canvas);
+                if (!data.text.trim() && layout === '3' && !cancelled()) {
+                    await worker.setParameters({ tessedit_pageseg_mode: '6' });
+                    ({ data } = await worker.recognize(canvas));
+                    await worker.setParameters({ tessedit_pageseg_mode: layout });
+                }
+                return data;
+            };
+
+            for await (const { label, key, canvas: page } of ocrPages(files, pageList)) {
                 if (cancelled()) return;
-                pageLabel = label;
-                showStatus(`Reading ${label}`, 0);
-                const canvas = cleanForOcr(cropCanvas(page, crop));
-                const { data } = await worker.recognize(canvas);
-                if (cancelled()) return;
-                canvas.width = canvas.height = 0; // release the pixels straight away
+                const boxes = pageBoxes[key] || sharedBoxes;
+                const areas = boxes.length ? boxes : [null];
+                for (const [index, box] of areas.entries()) {
+                    pageLabel = areas.length > 1 ? `${label}, box ${index + 1} of ${areas.length}` : label;
+                    showStatus(`Reading ${pageLabel}`, 0);
+                    const canvas = cleanForOcr(box ? cropCanvas(page, box) : page);
+                    const data = await readText(canvas);
+                    if (cancelled()) return;
+                    canvas.width = canvas.height = 0; // release the pixels straight away
+                    readCount++;
+                    confidenceTotal += data.confidence;
+                    const output = ocrEl('ocrOutput');
+                    const { text, count } = applyFixes(data.text.normalize('NFC').trim(), ocrEl('ocrFixOn').checked ? ocrFixes : []);
+                    fixCount += count;
+                    if (text) output.value += (output.value ? '\n\n' : '') + text;
+                    ocrEl('ocrResult').style.display = 'block';
+                }
+                page.width = page.height = 0;
                 pageCount++;
-                confidenceTotal += data.confidence;
-                const output = ocrEl('ocrOutput');
-                const { text, count } = applyFixes(data.text.normalize('NFC').trim(), ocrEl('ocrFixOn').checked ? ocrFixes : []);
-                fixCount += count;
-                output.value += (output.value ? '\n\n' : '') + text;
-                ocrEl('ocrResult').style.display = 'block';
             }
             showStatus(ocrEl('ocrOutput').value.trim()
-                ? `Done: ${pageCount} page(s) read, average confidence ${Math.round(confidenceTotal / pageCount)}%${fixCount ? `, ${fixCount} common mistake(s) corrected` : ''}.`
+                ? `Done: ${pageCount} page(s) read, average confidence ${Math.round(confidenceTotal / readCount)}%${fixCount ? `, ${fixCount} common mistake(s) corrected` : ''}.`
                 : 'No text was found. Try a sharper image or another page layout.', 1);
         } catch (error) {
             console.error(error);
