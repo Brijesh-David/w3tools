@@ -425,6 +425,12 @@
 
     /* ---------- Gujarati OCR (Tesseract.js, PDF.js for PDF pages) ---------- */
     const TESSERACT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js';
+    // Compact Tesseract models: smaller and more accurate on Gujarati than the Tesseract.js defaults
+    const OCR_MODELS = {
+        langPath: 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0',
+        gzip: false,
+        cachePath: 'tessdata_fast'
+    };
     const PDFJS_BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174';
 
     const ocrEl = id => document.getElementById(id);
@@ -511,6 +517,63 @@
         return canvas;
     }
 
+    // Light smoothing and a slight reduction remove scan noise and jagged letter edges,
+    // which Tesseract otherwise misreads as different Gujarati letters
+    function cleanForOcr(source) {
+        const { width, height } = source;
+        const image = source.getContext('2d').getImageData(0, 0, width, height);
+        const pixels = image.data;
+        const gray = new Uint8ClampedArray(width * height);
+        for (let i = 0; i < gray.length; i++) {
+            gray[i] = 0.299 * pixels[i * 4] + 0.587 * pixels[i * 4 + 1] + 0.114 * pixels[i * 4 + 2];
+        }
+
+        // Gaussian blur (1-4-6-4-1), first along the rows and then along the columns
+        const rows = new Float32Array(gray.length);
+        for (let y = 0; y < height; y++) {
+            const start = y * width, end = start + width - 1;
+            for (let i = start; i <= end; i++) {
+                rows[i] = (gray[Math.max(start, i - 2)] + gray[Math.min(end, i + 2)]
+                    + 4 * (gray[Math.max(start, i - 1)] + gray[Math.min(end, i + 1)]) + 6 * gray[i]) / 16;
+            }
+        }
+        for (let y = 0; y < height; y++) {
+            const up2 = Math.max(0, y - 2) * width, up1 = Math.max(0, y - 1) * width, row = y * width;
+            const down1 = Math.min(height - 1, y + 1) * width, down2 = Math.min(height - 1, y + 2) * width;
+            for (let x = 0; x < width; x++) {
+                const i = (row + x) * 4;
+                pixels[i] = pixels[i + 1] = pixels[i + 2] = (rows[up2 + x] + rows[down2 + x]
+                    + 4 * (rows[up1 + x] + rows[down1 + x]) + 6 * rows[row + x]) / 16;
+            }
+        }
+        source.getContext('2d').putImageData(image, 0, 0);
+
+        const { canvas, context } = newWhiteCanvas(Math.max(1, width * 0.75), Math.max(1, height * 0.75));
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(source, 0, 0, canvas.width, canvas.height);
+        source.width = source.height = 0; // release the pixels straight away
+        return canvas;
+    }
+
+    // Tesseract.js reports a failed language download only through errorHandler and
+    // otherwise waits forever, so turn that report into a normal error
+    function startOcrWorker(languages, options) {
+        return new Promise((resolve, reject) => {
+            const errorHandler = error => { console.error('OCR engine:', error); reject(error); };
+            Tesseract.createWorker(languages, Tesseract.OEM.LSTM_ONLY, { ...options, errorHandler }).then(resolve, reject);
+        });
+    }
+
+    // Uses the preferred models, or the Tesseract.js defaults if they cannot be downloaded
+    async function createOcrWorker(languages, logger) {
+        try {
+            return await startOcrWorker(languages, { logger, ...OCR_MODELS });
+        } catch (error) {
+            console.warn('Preferred OCR models unavailable, using the defaults.');
+            return startOcrWorker(languages, { logger });
+        }
+    }
+
     async function pdfPageToCanvas(pdf, pageNumber) {
         const page = await pdf.getPage(pageNumber);
         const base = page.getViewport({ scale: 1 });
@@ -585,20 +648,18 @@
         try {
             await loadScriptOnce(TESSERACT_URL);
             if (cancelled()) return;
-            const worker = await Tesseract.createWorker(ocrEl('ocrLang').value.split('+'), Tesseract.OEM.LSTM_ONLY, {
-                logger: event => {
-                    if (event.status === 'recognizing text') showStatus(`Reading ${pageLabel} (${Math.round(event.progress * 100)}%)`, event.progress);
-                },
-                errorHandler: error => console.error('OCR engine:', error)
+            const worker = await createOcrWorker(ocrEl('ocrLang').value.split('+'), event => {
+                if (event.status === 'recognizing text') showStatus(`Reading ${pageLabel} (${Math.round(event.progress * 100)}%)`, event.progress);
             });
             if (cancelled()) { worker.terminate(); return; }
             job.worker = worker;
             await worker.setParameters({ tessedit_pageseg_mode: ocrEl('ocrLayout').value });
 
-            for await (const { label, canvas } of ocrPages(files)) {
+            for await (const { label, canvas: page } of ocrPages(files)) {
                 if (cancelled()) return;
                 pageLabel = label;
                 showStatus(`Reading ${label}`, 0);
+                const canvas = cleanForOcr(page);
                 const { data } = await worker.recognize(canvas);
                 if (cancelled()) return;
                 canvas.width = canvas.height = 0; // release the pixels straight away
