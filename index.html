@@ -87,6 +87,19 @@
         
         .back-btn { width: auto; background: #475569; padding: 0.5rem 1rem; margin-bottom: 1.5rem; border: none; }
         .back-btn:hover { background: #334155; }
+
+        /* Gujarati OCR workspace */
+        button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+        .ocr-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
+        .ocr-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1rem; margin-top: 1rem; }
+        #ocrPreview { display: none; max-width: 100%; max-height: 320px; margin: 0 auto 1.25rem; border-radius: 6px; border: 1px solid var(--border-muted); }
+        #ocrProgress { width: 100%; height: 0.75rem; accent-color: var(--accent-purple); }
+        #ocrOutput {
+            width: 100%; min-height: 320px; padding: 1rem; box-sizing: border-box; resize: vertical;
+            border-radius: 6px; border: 1px solid var(--border-muted); background: #1e293b; color: white;
+            font-family: 'Noto Sans Gujarati', 'Nirmala UI', 'Shruti', 'Gujarati Sangam MN', system-ui, sans-serif;
+            font-size: 1.1rem; line-height: 1.8;
+        }
     </style>
 </head>
 <body>
@@ -115,6 +128,7 @@
         <div class="dept-card">
             <h2>File Utilities 📄</h2>
             <div class="tool-link" onclick="mountTool('vcardApp')">Worksheet to Contact Card (VCF)</div>
+            <div class="tool-link" onclick="mountTool('ocrApp')">Gujarati OCR (Image / PDF to Text)</div>
             <div class="tool-link" onclick="alert('Data Converter module template connected.')">Converter -> Data</div>
         </div>
     </section>
@@ -186,6 +200,55 @@
                 </div>
             </div>
         </div>
+
+        <div id="ocrApp" style="display:none;">
+            <h2>🔍 Gujarati OCR (ગુજરાતી) – Image / PDF to Text</h2>
+            <p style="color: var(--text-muted); margin-bottom:1.5rem;">Turn scanned pages, photos and PDFs into editable text. Your files are read inside this browser and are never uploaded. The first use needs internet to download the OCR engine and language data.</p>
+
+            <div class="form-group">
+                <label for="ocrFiles">Choose images or PDFs (or paste a screenshot with Ctrl+V):</label>
+                <input type="file" id="ocrFiles" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,application/pdf,.pdf" multiple />
+            </div>
+            <img id="ocrPreview" alt="Preview of the first selected image" />
+
+            <div class="ocr-options">
+                <div class="form-group">
+                    <label for="ocrLang">Language in the document:</label>
+                    <select id="ocrLang">
+                        <option value="guj">Gujarati</option>
+                        <option value="guj+eng">Gujarati + English</option>
+                        <option value="guj+hin">Gujarati + Hindi</option>
+                        <option value="eng">English</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="ocrLayout">Page layout:</label>
+                    <select id="ocrLayout">
+                        <option value="3">Automatic (full page, columns)</option>
+                        <option value="6">Single block of text</option>
+                        <option value="7">Single line</option>
+                        <option value="11">Scattered text (posters, forms)</option>
+                    </select>
+                </div>
+            </div>
+
+            <button class="action-btn" id="ocrRun" onclick="runOcr()" disabled>Extract Text</button>
+
+            <div id="ocrStatusBox" style="display:none; margin-top:1.25rem;">
+                <div id="ocrStatus" role="status" style="margin-bottom:0.5rem;"></div>
+                <progress id="ocrProgress" max="1" value="0"></progress>
+            </div>
+
+            <div id="ocrResult" style="display:none;">
+                <h3>Extracted Text</h3>
+                <label for="ocrOutput">Check the result and correct it here before copying:</label>
+                <textarea id="ocrOutput" spellcheck="false"></textarea>
+                <div class="ocr-actions">
+                    <button id="ocrCopy" onclick="copyOcrText()">Copy Text</button>
+                    <button class="alt-btn" onclick="downloadOcrText()">Download .TXT</button>
+                </div>
+            </div>
+        </div>
     </main>
 </div>
 
@@ -193,6 +256,7 @@
     let activeSheetDataset = [];
 
     function mountTool(toolId) {
+        document.querySelectorAll('#appWorkspace > div').forEach(tool => { tool.style.display = 'none'; });
         document.getElementById('dashboardMenu').style.display = 'none';
         document.getElementById('mainHeader').style.display = 'none';
         document.getElementById('appWorkspace').classList.add('active');
@@ -206,6 +270,7 @@
         document.getElementById('fileImporter').value = "";
         document.getElementById('mappingWorkspace').style.display = 'none';
         activeSheetDataset = [];
+        resetOcr();
     }
 
     // Capture file interactions natively and process ALL present dataset properties
@@ -348,14 +413,227 @@
         }
     }
 
-    function triggerBlobDownload(textBlobContent, outputFileName) {
-        const documentBlob = new Blob([textBlobContent], { type: "text/vcard;charset=utf-8" });
+    function triggerBlobDownload(textBlobContent, outputFileName, mimeType = "text/vcard;charset=utf-8") {
+        const documentBlob = new Blob([textBlobContent], { type: mimeType });
         const temporaryAnchor = document.createElement("a");
         temporaryAnchor.href = URL.createObjectURL(documentBlob);
         temporaryAnchor.download = outputFileName;
         document.body.appendChild(temporaryAnchor);
         temporaryAnchor.click();
         document.body.removeChild(temporaryAnchor);
+    }
+
+    /* ---------- Gujarati OCR (Tesseract.js, PDF.js for PDF pages) ---------- */
+    const TESSERACT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js';
+    const PDFJS_BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174';
+
+    const ocrEl = id => document.getElementById(id);
+    const scriptLoads = {};
+    let ocrFiles = [];
+    let ocrJob = null; // the running job; replaced or cleared to cancel it
+
+    // Libraries are fetched only when the OCR tool is used, so the hub itself stays light
+    function loadScriptOnce(url) {
+        if (!scriptLoads[url]) {
+            scriptLoads[url] = new Promise((resolve, reject) => {
+                const tag = document.createElement('script');
+                tag.src = url;
+                tag.onload = resolve;
+                tag.onerror = () => {
+                    delete scriptLoads[url];
+                    tag.remove();
+                    reject(new Error('Could not download the OCR engine. Check your internet connection and try again.'));
+                };
+                document.head.appendChild(tag);
+            });
+        }
+        return scriptLoads[url];
+    }
+
+    const isPdf = file => file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+
+    function stopOcrJob() {
+        if (ocrJob && ocrJob.worker) ocrJob.worker.terminate();
+        ocrJob = null;
+        ocrEl('ocrRun').disabled = ocrFiles.length === 0;
+    }
+
+    function setOcrFiles(files) {
+        ocrFiles = files;
+        stopOcrJob();
+        ocrEl('ocrStatusBox').style.display = 'none';
+        ocrEl('ocrResult').style.display = 'none';
+        ocrEl('ocrOutput').value = '';
+
+        const preview = ocrEl('ocrPreview');
+        if (preview.src) URL.revokeObjectURL(preview.src);
+        preview.removeAttribute('src');
+        const firstImage = files.find(file => !isPdf(file));
+        if (firstImage) preview.src = URL.createObjectURL(firstImage);
+        preview.style.display = firstImage ? 'block' : 'none';
+    }
+
+    function resetOcr() {
+        ocrEl('ocrFiles').value = '';
+        setOcrFiles([]);
+    }
+
+    ocrEl('ocrFiles').addEventListener('change', event => setOcrFiles([...event.target.files]));
+
+    document.addEventListener('paste', event => {
+        if (ocrEl('ocrApp').offsetParent === null) return;
+        const images = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
+        if (images.length === 0) return;
+        event.preventDefault();
+        ocrEl('ocrFiles').value = '';
+        setOcrFiles(images);
+    });
+
+    function newWhiteCanvas(width, height) {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(width);
+        canvas.height = Math.round(height);
+        const context = canvas.getContext('2d');
+        context.fillStyle = 'white'; // transparent images would otherwise turn black
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        return { canvas, context };
+    }
+
+    // Tesseract needs reasonably large letters: enlarge small images, shrink huge photos
+    async function imageToCanvas(file) {
+        const bitmap = await createImageBitmap(file);
+        const longSide = Math.max(bitmap.width, bitmap.height);
+        const scale = longSide < 2000 ? Math.min(2, 2000 / longSide) : Math.min(1, 4000 / longSide);
+        const { canvas, context } = newWhiteCanvas(bitmap.width * scale, bitmap.height * scale);
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bitmap.close();
+        return canvas;
+    }
+
+    async function pdfPageToCanvas(pdf, pageNumber) {
+        const page = await pdf.getPage(pageNumber);
+        const base = page.getViewport({ scale: 1 });
+        const scale = Math.min(300 / 72, 4000 / Math.max(base.width, base.height)); // about 300 DPI
+        const viewport = page.getViewport({ scale });
+        const { canvas, context } = newWhiteCanvas(viewport.width, viewport.height);
+        await page.render({ canvasContext: context, viewport }).promise;
+        page.cleanup();
+        return canvas;
+    }
+
+    // Yields one canvas at a time so that long PDFs do not fill the memory
+    async function* ocrPages(files) {
+        for (const file of files) {
+            if (!isPdf(file)) {
+                let canvas;
+                try {
+                    canvas = await imageToCanvas(file);
+                } catch (error) {
+                    throw new Error(`"${file.name}" could not be opened as an image.`);
+                }
+                yield { label: file.name, canvas };
+                continue;
+            }
+            await loadScriptOnce(`${PDFJS_BASE}/build/pdf.min.js`);
+            pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS_BASE}/build/pdf.worker.min.js`;
+            const loading = pdfjsLib.getDocument({
+                data: await file.arrayBuffer(),
+                cMapUrl: `${PDFJS_BASE}/cmaps/`,
+                cMapPacked: true,
+                standardFontDataUrl: `${PDFJS_BASE}/standard_fonts/`
+            });
+            try {
+                let pdf;
+                try {
+                    pdf = await loading.promise;
+                } catch (error) {
+                    throw new Error(error.name === 'PasswordException'
+                        ? `"${file.name}" is password protected. Remove the password and try again.`
+                        : `"${file.name}" could not be opened as a PDF.`);
+                }
+                for (let number = 1; number <= pdf.numPages; number++) {
+                    yield { label: `${file.name} – page ${number} of ${pdf.numPages}`, canvas: await pdfPageToCanvas(pdf, number) };
+                }
+            } finally {
+                loading.destroy();
+            }
+        }
+    }
+
+    async function runOcr() {
+        if (ocrFiles.length === 0) return;
+        stopOcrJob();
+        const job = ocrJob = { worker: null };
+        const files = ocrFiles;
+        const cancelled = () => ocrJob !== job;
+        const showStatus = (message, progress) => {
+            if (cancelled()) return;
+            ocrEl('ocrStatus').textContent = message;
+            ocrEl('ocrProgress').value = progress;
+        };
+
+        ocrEl('ocrRun').disabled = true;
+        ocrEl('ocrOutput').value = '';
+        ocrEl('ocrResult').style.display = 'none';
+        ocrEl('ocrStatusBox').style.display = 'block';
+        showStatus('Preparing the OCR engine (the first time can take a minute)…', 0);
+
+        let pageLabel = '';
+        let pageCount = 0;
+        let confidenceTotal = 0;
+        try {
+            await loadScriptOnce(TESSERACT_URL);
+            if (cancelled()) return;
+            const worker = await Tesseract.createWorker(ocrEl('ocrLang').value.split('+'), Tesseract.OEM.LSTM_ONLY, {
+                logger: event => {
+                    if (event.status === 'recognizing text') showStatus(`Reading ${pageLabel} (${Math.round(event.progress * 100)}%)`, event.progress);
+                },
+                errorHandler: error => console.error('OCR engine:', error)
+            });
+            if (cancelled()) { worker.terminate(); return; }
+            job.worker = worker;
+            await worker.setParameters({ tessedit_pageseg_mode: ocrEl('ocrLayout').value });
+
+            for await (const { label, canvas } of ocrPages(files)) {
+                if (cancelled()) return;
+                pageLabel = label;
+                showStatus(`Reading ${label}`, 0);
+                const { data } = await worker.recognize(canvas);
+                if (cancelled()) return;
+                canvas.width = canvas.height = 0; // release the pixels straight away
+                pageCount++;
+                confidenceTotal += data.confidence;
+                const output = ocrEl('ocrOutput');
+                output.value += (output.value ? '\n\n' : '') + data.text.trim();
+                ocrEl('ocrResult').style.display = 'block';
+            }
+            showStatus(ocrEl('ocrOutput').value.trim()
+                ? `Done: ${pageCount} page(s) read, average confidence ${Math.round(confidenceTotal / pageCount)}%.`
+                : 'No text was found. Try a sharper image or another page layout.', 1);
+        } catch (error) {
+            console.error(error);
+            showStatus(`⚠️ ${error instanceof Error && error.message ? error.message : 'The OCR engine could not start. Check your internet connection and try again.'}`, 0);
+        } finally {
+            if (!cancelled()) stopOcrJob();
+        }
+    }
+
+    async function copyOcrText() {
+        const output = ocrEl('ocrOutput');
+        try {
+            await navigator.clipboard.writeText(output.value);
+        } catch (error) {
+            output.select();
+            document.execCommand('copy');
+        }
+        ocrEl('ocrCopy').textContent = 'Copied ✓';
+        setTimeout(() => { ocrEl('ocrCopy').textContent = 'Copy Text'; }, 1500);
+    }
+
+    function downloadOcrText() {
+        const baseName = ocrFiles.length ? ocrFiles[0].name.replace(/\.[^.]+$/, '') : 'ocr';
+        triggerBlobDownload(ocrEl('ocrOutput').value, `${baseName}_text.txt`, 'text/plain;charset=utf-8');
     }
 </script>
 </body>
